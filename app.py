@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 import csv
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from math import isfinite
@@ -23,11 +23,22 @@ STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascri
           '/styles.css': ('styles.css', 'text/css')}
 
 
+def iso_utc(value):
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + '+00:00' if value.endswith('Z') else value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).isoformat(timespec='microseconds')
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+
+
 @contextmanager
 def connect(path):
     db = sqlite3.connect(str(path))
     db.row_factory = sqlite3.Row
     try:
+        db.create_function('iso_utc', 1, iso_utc, deterministic=True)
         db.execute('PRAGMA foreign_keys=ON')
         with db:
             yield db
@@ -217,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
                         return
                     a = asset_payload(row, meta['snapshot'])
                     if asset_route.group(2):
-                        rows = [dict(r) for r in db.execute('SELECT timestamp,value FROM measurements WHERE asset_id=? ORDER BY julianday(timestamp),timestamp',(aid,))]
+                        rows = [dict(r) for r in db.execute('SELECT timestamp,value FROM measurements WHERE asset_id=? ORDER BY iso_utc(timestamp),timestamp',(aid,))]
                         for row in rows:
                             if not finite_observation(row['value']):
                                 row['value'] = None
@@ -236,7 +247,7 @@ class Handler(BaseHTTPRequestHandler):
                             conditions.append(key+'=?')
                             params.append(val)
                     where = ' WHERE '+' AND '.join(conditions) if conditions else ''
-                    sql = 'SELECT * FROM records'+where+' ORDER BY julianday(timestamp) DESC,timestamp DESC,id'
+                    sql = 'SELECT * FROM records'+where+' ORDER BY iso_utc(timestamp) DESC,timestamp DESC,id'
                     if parts.path.endswith('.csv'):
                         # Export the complete filtered result, independent of UI pagination.
                         rows = [dict(r) for r in db.execute(sql,params)]
