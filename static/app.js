@@ -98,7 +98,8 @@ async function selectAsset(id,keepFocus=false) {
   text('value-note','');text('quality-badge','读取中');$('quality-badge').className='quality-badge';$('chart').replaceChildren();
   loadRecords();
   try {
-    const [detail,series]=await Promise.all([api('/api/assets/'+id),api('/api/assets/'+id+'/series')]);
+    const assetPath='/api/assets/'+encodeURIComponent(id);
+    const [detail,series]=await Promise.all([api(assetPath),api(assetPath+'/series')]);
     if(version!==state.detailVersion)return;
     const a=detail.asset;
     text('asset-name',a.name);text('asset-id',a.id);text('region',a.region);text('source-state','来源状态 / '+a.source_status);text('observed',stamp(a.observed_at));text('quality-badge',labels[a.quality]);$('quality-badge').className='quality-badge '+a.quality;
