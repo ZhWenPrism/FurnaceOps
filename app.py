@@ -4,16 +4,17 @@ from __future__ import annotations
 import argparse
 import csv
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from math import isfinite
+from numbers import Integral
 import io
 import json
 from pathlib import Path
 import re
 import sqlite3
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 SNAPSHOT = '2026-10-11T10:00:00+08:00'
@@ -23,11 +24,22 @@ STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascri
           '/styles.css': ('styles.css', 'text/css')}
 
 
+def iso_utc(value):
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + '+00:00' if value.endswith('Z') else value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).isoformat(timespec='microseconds')
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+
+
 @contextmanager
 def connect(path):
     db = sqlite3.connect(str(path))
     db.row_factory = sqlite3.Row
     try:
+        db.create_function('iso_utc', 1, iso_utc, deterministic=True)
         db.execute('PRAGMA foreign_keys=ON')
         with db:
             yield db
@@ -209,15 +221,15 @@ class Handler(BaseHTTPRequestHandler):
                     found = [a for a in assets if (not group or a['group_name']==group)
                              and (not term or term in (a['id']+' '+a['name']).casefold())]
                     self.send({'items':found,'source':meta['source'],'snapshot':meta['snapshot']})
-                elif re.fullmatch(r'/api/assets/[A-Z]-\d{2}(/series)?',parts.path):
-                    aid = parts.path.split('/')[3]
+                elif (asset_route := re.fullmatch(r'/api/assets/([^/]+)(/series)?',parts.path)):
+                    aid = unquote(asset_route.group(1), errors='strict')
                     row = db.execute('SELECT * FROM assets WHERE id=?', (aid,)).fetchone()
                     if row is None:
                         self.error('Asset not found',404)
                         return
                     a = asset_payload(row, meta['snapshot'])
-                    if parts.path.endswith('/series'):
-                        rows = [dict(r) for r in db.execute('SELECT timestamp,value FROM measurements WHERE asset_id=? ORDER BY julianday(timestamp),timestamp',(aid,))]
+                    if asset_route.group(2):
+                        rows = [dict(r) for r in db.execute('SELECT timestamp,value FROM measurements WHERE asset_id=? ORDER BY iso_utc(timestamp),timestamp',(aid,))]
                         for row in rows:
                             if not finite_observation(row['value']):
                                 row['value'] = None
@@ -236,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
                             conditions.append(key+'=?')
                             params.append(val)
                     where = ' WHERE '+' AND '.join(conditions) if conditions else ''
-                    sql = 'SELECT * FROM records'+where+' ORDER BY julianday(timestamp) DESC,timestamp DESC,id'
+                    sql = 'SELECT * FROM records'+where+' ORDER BY iso_utc(timestamp) DESC,timestamp DESC,id'
                     if parts.path.endswith('.csv'):
                         # Export the complete filtered result, independent of UI pagination.
                         rows = [dict(r) for r in db.execute(sql,params)]
@@ -263,6 +275,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def create_server(path,port=0):
+    if isinstance(port, bool) or not isinstance(port, Integral) or not 0 <= port <= 65535:
+        raise ValueError('port must be an integer between 0 and 65535')
     initialize(path)
     return ThreadingHTTPServer(('127.0.0.1',port),partial(Handler,database=Path(path)))
 
