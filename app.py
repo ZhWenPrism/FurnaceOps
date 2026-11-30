@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from math import isfinite
+from numbers import Integral
 import io
 import json
 from pathlib import Path
@@ -274,6 +275,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def create_server(path,port=0):
+    if isinstance(port, bool) or not isinstance(port, Integral) or not 0 <= port <= 65535:
+        raise ValueError('port must be an integer between 0 and 65535')
     initialize(path)
     return ThreadingHTTPServer(('127.0.0.1',port),partial(Handler,database=Path(path)))
 
