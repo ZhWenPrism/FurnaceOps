@@ -42,7 +42,9 @@ function renderChart(data) {
   const chart=svg('svg',{viewBox:'0 0 410 130',role:'img','aria-label':`${data.asset_id} 示例温度历史序列，缺测不连线`});
   const present=data.items.map(p=>p.value).filter(v=>v!==null&&Number.isFinite(v));
   if(!present.length) {chart.append(svg('text',{x:205,y:66,'text-anchor':'middle',class:'empty'},'暂无有效样例数据'));$('chart').replaceChildren(chart);return;}
-  const low=Math.floor((Math.min(...present)-.2)*10)/10,high=Math.ceil((Math.max(...present)+.2)*10)/10;
+  let low=present[0],high=present[0];
+  for(const value of present){low=Math.min(low,value);high=Math.max(high,value);}
+  low=Math.floor((low-.2)*10)/10;high=Math.ceil((high+.2)*10)/10;
   const y=v=>99-(v-low)/(high-low)*78;
   for(let j=0;j<3;j++){const value=low+(high-low)*j/2, yy=y(value);chart.append(svg('line',{x1:40,y1:yy,x2:398,y2:yy,class:'grid-line'}),svg('text',{x:32,y:yy+3,'text-anchor':'end'},value.toFixed(1)));}
   const times = data.items.map(item => Date.parse(item.timestamp));
