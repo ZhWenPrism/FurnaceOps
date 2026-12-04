@@ -192,7 +192,7 @@ class Handler(BaseHTTPRequestHandler):
             parts = urlsplit(self.path)
             if len(parts.query)>2048:
                 raise BadRequest('Query too long')
-            q = parse_qs(parts.query, keep_blank_values=True, max_num_fields=10)
+            q = parse_qs(parts.query, keep_blank_values=True, max_num_fields=10, errors='strict')
             for k,v in q.items():
                 if len(v)!=1 or len(v[0])>128:
                     raise BadRequest('Invalid query parameter')
