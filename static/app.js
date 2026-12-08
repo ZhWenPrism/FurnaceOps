@@ -21,10 +21,10 @@ async function api(url) {
     throw err;
   } finally {clearTimeout(timeout);}
 }
-const errors = { summary: '', detail: '', records: '' };
+const errors = { summary: '', detail: '', records: '', series: '' };
 function showError(section, err) {
   errors[section] = err?.message ?? '';
-  const message = Object.values(errors).filter(Boolean).join(' · ');
+  const message = [...new Set(Object.values(errors).filter(Boolean))].join(' · ');
   text('error',message);
   $('error').hidden = !message;
 }
@@ -116,20 +116,24 @@ async function loadRecords(offset=0) {
 }
 async function selectAsset(id,keepFocus=false) {
   const version=++state.detailVersion;
-  state.selected=id;renderLayout(keepFocus?id:undefined);showError('detail');
+  state.selected=id;renderLayout(keepFocus?id:undefined);showError('detail');showError('series');
   text('asset-name','正在读取');text('asset-id',id);text('value','—');text('observed','—');text('region','—');text('source-state','');
   text('value-note','');text('quality-badge','读取中');$('quality-badge').className='quality-badge';$('chart').replaceChildren();
   loadRecords();
-  try {
-    const assetPath='/api/assets/'+encodeURIComponent(id);
-    const [detail,series]=await Promise.all([api(assetPath),api(assetPath+'/series')]);
-    if(version!==state.detailVersion)return;
-    const a=detail.asset;
-    text('asset-name',a.name);text('asset-id',a.id);text('region',a.region);text('source-state','来源状态 / '+a.source_status);text('observed',stamp(a.observed_at));text('quality-badge',labels[a.quality]);$('quality-badge').className='quality-badge '+a.quality;
-    text('value',a.value===null?'—':a.value.toFixed(1));
-    text('value-note',a.quality==='stale'?'该值为过期样例，不表示当前状态':a.quality==='missing'?'未提供测值；不替换为零，不生成安全结论':'演示指标，不用于工程判断');
-    renderChart(series);
-  }catch(err){if(version===state.detailVersion)showError('detail',err);}
+  const assetPath='/api/assets/'+encodeURIComponent(id);
+  const [detail,series]=await Promise.allSettled([api(assetPath),api(assetPath+'/series')]);
+  if(version!==state.detailVersion)return;
+  if(detail.status==='fulfilled'){
+    try {
+      const a=detail.value.asset;
+      text('asset-name',a.name);text('asset-id',a.id);text('region',a.region);text('source-state','来源状态 / '+a.source_status);text('observed',stamp(a.observed_at));text('quality-badge',labels[a.quality]);$('quality-badge').className='quality-badge '+a.quality;
+      text('value',a.value===null?'—':a.value.toFixed(1));
+      text('value-note',a.quality==='stale'?'该值为过期样例，不表示当前状态':a.quality==='missing'?'未提供测值；不替换为零，不生成安全结论':'演示指标，不用于工程判断');
+    } catch(err){showError('detail',err);}
+  }else{showError('detail',detail.reason);}
+  if(series.status==='fulfilled'){
+    try{renderChart(series.value);}catch(err){showError('series',err);}
+  }else{showError('series',series.reason);}
 }
 
 document.querySelectorAll('[data-group]').forEach(btn=>btn.addEventListener('click',()=>{state.group=btn.dataset.group;document.querySelectorAll('[data-group]').forEach(b=>b.classList.toggle('selected',b===btn));renderLayout();}));
