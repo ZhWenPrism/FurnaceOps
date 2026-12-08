@@ -1,7 +1,7 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
 const labels = { valid:'数据有效', stale:'数据过期', missing:'数据缺测', invalid:'时间异常' };
-const state = { assets:[], selected:'D-01', group:'', query:'', snapshot:'', detailVersion:0, recordVersion:0 };
+const state = { assets:[], selected:'D-01', group:'', query:'', snapshot:'', detailVersion:0, recordVersion:0, recordOffset:0 };
 const svgNS = 'http://www.w3.org/2000/svg';
 function text(id,value) { $(id).textContent = value; }
 function svg(tag,attrs={},value) { const el=document.createElementNS(svgNS,tag); Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,v)); if(value!==undefined) el.textContent=value; return el; }
@@ -73,9 +73,15 @@ function showRecord(row) {
   $('record-detail').replaceChildren(...pairs.map(([key,val])=>{const div=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=key;dd.textContent=val;div.append(dt,dd);return div;}));
   $('record-dialog').showModal();
 }
-async function loadRecords() {
+const RECORD_PAGE_SIZE = 100;
+async function loadRecords(offset=0) {
+  offset = typeof offset === 'number' ? offset : 0;
+  state.recordOffset = offset;
   const version=++state.recordVersion,q=recordQuery();
   $('export').href='/api/records.csv?'+q;
+  q.set('limit', RECORD_PAGE_SIZE);q.set('offset', offset);
+  $('record-prev').disabled=true;$('record-next').disabled=true;
+  text('record-range','读取中');
   showError('records');
   text('record-count','读取中');
   $('rows').replaceChildren();
@@ -83,12 +89,16 @@ async function loadRecords() {
     const data=await api('/api/records?'+q);
     if(version!==state.recordVersion)return;
     text('record-count',`${data.total} 条`);
+    text('record-range',data.items.length ? `${offset+1} 至 ${offset+data.items.length} / ${data.total}` : '0 条');
+    $('record-prev').disabled=offset===0;
+    $('record-next').disabled=offset+data.items.length>=data.total||offset>=100000;
     const rows=data.items.map(row=>{const tr=document.createElement('tr');for(const key of ['timestamp','asset_id','stage','title','result']){const td=document.createElement('td');td.textContent=key==='timestamp'?stamp(row[key]):row[key];if(key==='result'){const badge=document.createElement('span');badge.className='tag'+(row.result==='待复核'?' pending':'');badge.textContent=row.result;td.replaceChildren(badge);}tr.append(td);}const td=document.createElement('td'),btn=document.createElement('button');btn.className='row-detail';btn.textContent='查看';btn.setAttribute('aria-label',`查看记录 ${row.id}`);btn.addEventListener('click',()=>showRecord(row));td.append(btn);tr.append(td);return tr;});
     if(!rows.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=6;td.className='empty-row';td.textContent='该筛选条件下暂无记录';tr.append(td);rows.push(tr);}
     $('rows').replaceChildren(...rows);
   }catch(err){
     if(version===state.recordVersion){
-      text('record-count','读取失败');
+      text('record-count','读取失败');text('record-range','读取失败');
+      $('record-prev').disabled=offset===0;
       showError('records',err);
     }
   }
@@ -114,6 +124,8 @@ async function selectAsset(id,keepFocus=false) {
 document.querySelectorAll('[data-group]').forEach(btn=>btn.addEventListener('click',()=>{state.group=btn.dataset.group;document.querySelectorAll('[data-group]').forEach(b=>b.classList.toggle('selected',b===btn));renderLayout();}));
 $('search').addEventListener('input',e=>{state.query=e.target.value;renderLayout();});
 ['scope','stage'].forEach(id=>$(id).addEventListener('change',loadRecords));
+$('record-prev').addEventListener('click',()=>loadRecords(Math.max(0,state.recordOffset-RECORD_PAGE_SIZE)));
+$('record-next').addEventListener('click',()=>loadRecords(Math.min(100000,state.recordOffset+RECORD_PAGE_SIZE)));
 $('close-dialog').addEventListener('click',()=>$('record-dialog').close());
 async function start() {
   try {const [summary,assets]=await Promise.all([api('/api/summary'),api('/api/assets')]);state.assets=assets.items;state.snapshot=summary.snapshot;text('total',summary.total);text('valid',summary.quality_counts.valid);text('stale',summary.quality_counts.stale);text('missing',summary.quality_counts.missing);text('snapshot',stamp(summary.snapshot));if (state.assets.length) {
