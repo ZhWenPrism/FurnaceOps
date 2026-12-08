@@ -29,7 +29,7 @@
   </section>
   <section class="panel records-panel" id="records"><div class="panel-heading"><div><span class="kicker">TRACEABLE RECORDS</span><h2>作业记录与追溯 <span id="record-count"></span></h2></div><div class="record-actions"><label>范围<select id="scope"><option value="selected">当前构件</option><option value="all">全部构件</option></select></label><label>阶段<select id="stage"><option value="">全部阶段</option><option>组装</option><option>就位</option><option>使用</option><option>检查</option><option>拆除</option></select></label><a id="export" class="primary-button" href="/api/records.csv">导出 CSV</a></div></div>
     <div class="table-scroll"><table><thead><tr><th>时间</th><th>构件</th><th>阶段</th><th>事项</th><th>来源结果</th><th>详情</th></tr></thead><tbody id="rows"></tbody></table></div>
-    <div class="table-footer">按构件与阶段联合查询；导出范围与当前筛选一致。<span>只读数据接口</span></div>
+    <div class="table-footer">按构件与阶段联合查询；导出范围与当前筛选一致。<nav class="record-pagination" aria-label="作业记录分页"><button id="record-prev" type="button" disabled>上一页</button><span id="record-range" aria-live="polite"></span><button id="record-next" type="button" disabled>下一页</button></nav></div>
   </section>
   <footer>阶段原型 v0.1 · Python / SQLite / SVG <span>企业数据适配与权限管理尚未接入</span></footer>
 </main>

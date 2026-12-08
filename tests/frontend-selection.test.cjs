@@ -10,7 +10,7 @@ test('startup selects the first available asset instead of a missing default',as
   const data={'/api/summary':{total:1,snapshot:'2026-11-20T00:00:00Z',quality_counts:{}},
     '/api/assets':{items:[{id:'P-99',name:'synthetic',x:0,y:0,quality:'valid'}]}};
   const fetch=url=>{if(url in data)return Promise.resolve({ok:true,json:async()=>data[url]});pending.push(url);return new Promise(()=>{});};
-  const view=vm.runInNewContext(source+'\n;({state})',{document,fetch,URLSearchParams});
+  const view=vm.runInNewContext(source+'\n;({state})',{document,fetch,URLSearchParams,AbortController,setTimeout:()=>0,clearTimeout(){} });
   await new Promise(r=>setImmediate(r));
   assert.equal(view.state.selected,'P-99');
   assert.ok(pending.includes('/api/assets/P-99'));

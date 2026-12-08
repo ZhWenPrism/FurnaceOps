@@ -36,7 +36,7 @@ function app(fetch = () => new Promise(() => {})) {
 
   const script = vm.runInNewContext(
     source + '\n;({ state, renderChart, renderLayout, loadRecords, selectAsset })',
-    { document, URLSearchParams, fetch: (url, opts) => url === '/api/summary' || url === '/api/assets'
+    { document, URLSearchParams, AbortController, setTimeout:()=>0, clearTimeout(){}, fetch: (url, opts) => url === '/api/summary' || url === '/api/assets'
         ? new Promise(() => {})
         : fetch(url, opts) },
   );
