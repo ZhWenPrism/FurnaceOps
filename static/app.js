@@ -9,7 +9,18 @@ function stamp(value) {
   const time = Date.parse(value);
   return Number.isFinite(time) ? new Date(time + 8 * 3600000).toISOString().slice(5,16).replace('T',' ')+' CST' : '暂无记录';
 }
-async function api(url) { const r=await fetch(url,{cache:'no-store'}); if(!r.ok) throw new Error(`数据读取失败（${r.status}），请检查本地服务。`); return r.json(); }
+async function api(url) {
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),15000);
+  try {
+    const r=await fetch(url,{cache:'no-store',signal:controller.signal});
+    if(!r.ok)throw new Error(`数据读取失败（${r.status}），请检查本地服务。`);
+    return await r.json();
+  } catch(err) {
+    if(controller.signal.aborted)throw new Error('数据读取超时，请重试。');
+    throw err;
+  } finally {clearTimeout(timeout);}
+}
 const errors = { summary: '', detail: '', records: '' };
 function showError(section, err) {
   errors[section] = err?.message ?? '';

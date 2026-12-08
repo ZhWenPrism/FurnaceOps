@@ -4,7 +4,7 @@ const source=fs.readFileSync(path.join(__dirname,'../static/app.js'),'utf8');
 function load(){
   const element={addEventListener(){},replaceChildren(){}};
   const document={getElementById(){return element;},querySelectorAll(){return[];}};
-  return vm.runInNewContext(source+'\n;({stamp})',{document,fetch:()=>new Promise(()=>{}),URLSearchParams});
+  return vm.runInNewContext(source+'\n;({stamp})',{document,fetch:()=>new Promise(()=>{}),URLSearchParams,AbortController,setTimeout:()=>0,clearTimeout(){} });
 }
 test('timestamps are converted to the timezone printed on the page',()=>{
   const {stamp}=load();
