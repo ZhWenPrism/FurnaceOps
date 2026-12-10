@@ -277,8 +277,13 @@ class Handler(BaseHTTPRequestHandler):
 def create_server(path,port=0):
     if isinstance(port, bool) or not isinstance(port, Integral) or not 0 <= port <= 65535:
         raise ValueError('port must be an integer between 0 and 65535')
-    initialize(path)
-    return ThreadingHTTPServer(('127.0.0.1',port),partial(Handler,database=Path(path)))
+    server = ThreadingHTTPServer(('127.0.0.1',port),partial(Handler,database=Path(path)))
+    try:
+        initialize(path)
+    except BaseException:
+        server.server_close()
+        raise
+    return server
 
 
 if __name__ == '__main__':
