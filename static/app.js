@@ -9,19 +9,22 @@ function stamp(value) {
   const time = Date.parse(value);
   return Number.isFinite(time) ? new Date(time + 8 * 3600000).toISOString().slice(5,16).replace('T',' ')+' CST' : '暂无记录';
 }
-async function api(url) {
+async function api(url, signal) {
   const controller=new AbortController();
+  const cancel=()=>controller.abort();
+  if(signal?.aborted)cancel();
+  else signal?.addEventListener('abort',cancel,{once:true});
   const timeout=setTimeout(()=>controller.abort(),15000);
   try {
     const r=await fetch(url,{cache:'no-store',signal:controller.signal});
     if(!r.ok)throw new Error(`数据读取失败（${r.status}），请检查本地服务。`);
     return await r.json();
   } catch(err) {
-    if(controller.signal.aborted)throw new Error('数据读取超时，请重试。');
+    if(controller.signal.aborted&&!signal?.aborted)throw new Error('数据读取超时，请重试。');
     throw err;
-  } finally {clearTimeout(timeout);}
+  } finally {clearTimeout(timeout);signal?.removeEventListener('abort',cancel);}
 }
-const errors = { summary: '', detail: '', records: '', series: '' };
+const errors = { summary: '', assets: '', detail: '', records: '', series: '' };
 function showError(section, err) {
   errors[section] = err?.message ?? '';
   const message = [...new Set(Object.values(errors).filter(Boolean))].join(' · ');
@@ -55,9 +58,16 @@ function renderChart(data) {
   if(!present.length) {chart.append(svg('text',{x:205,y:66,'text-anchor':'middle',class:'empty'},'暂无有效样例数据'));$('chart').replaceChildren(chart);return;}
   let low=present[0],high=present[0];
   for(const value of present){low=Math.min(low,value);high=Math.max(high,value);}
+  const minimum=low,maximum=high;let scale=1;
   low=Math.floor((low-.2)*10)/10;high=Math.ceil((high+.2)*10)/10;
-  const y=v=>99-(v-low)/(high-low)*78;
-  for(let j=0;j<3;j++){const value=low+(high-low)*j/2, yy=y(value);chart.append(svg('line',{x1:40,y1:yy,x2:398,y2:yy,class:'grid-line'}),svg('text',{x:32,y:yy+3,'text-anchor':'end'},value.toFixed(1)));}
+  if(!Number.isFinite(high-low)||high===low){
+    scale=Math.max(1,Math.abs(minimum),Math.abs(maximum));
+    low=minimum/scale;high=maximum/scale;
+    const margin=Math.max(.2/scale,(high-low)*.05,.01),bound=Number.MAX_VALUE/scale;
+    low=Math.max(-bound,low-margin);high=Math.min(bound,high+margin);
+  }
+  const y=v=>99-(v/scale-low)/(high-low)*78;
+  for(let j=0;j<3;j++){const normalised=low+(high-low)*j/2,value=normalised*scale, yy=99-(normalised-low)/(high-low)*78;chart.append(svg('line',{x1:40,y1:yy,x2:398,y2:yy,class:'grid-line'}),svg('text',{x:32,y:yy+3,'text-anchor':'end'},value.toFixed(1)));}
   const times = data.items.map(item => Date.parse(item.timestamp));
   const span = times.at(-1) - times[0];
   const useTime = span > 0 && times.every((time, i) => Number.isFinite(time) && (i === 0 || time >= times[i - 1]));
@@ -87,6 +97,8 @@ function showRecord(row) {
 const RECORD_PAGE_SIZE = 100;
 async function loadRecords(offset=0) {
   offset = typeof offset === 'number' ? offset : 0;
+  state.recordController?.abort();
+  const controller=new AbortController();state.recordController=controller;
   state.recordOffset = offset;
   const version=++state.recordVersion,q=recordQuery();
   $('export').href='/api/records.csv?'+q;
@@ -97,7 +109,7 @@ async function loadRecords(offset=0) {
   text('record-count','读取中');
   $('rows').replaceChildren();
   try {
-    const data=await api('/api/records?'+q);
+    const data=await api('/api/records?'+q,controller.signal);
     if(version!==state.recordVersion)return;
     text('record-count',`${data.total} 条`);
     text('record-range',data.items.length ? `${offset+1} 至 ${offset+data.items.length} / ${data.total}` : '0 条');
@@ -115,25 +127,31 @@ async function loadRecords(offset=0) {
   }
 }
 async function selectAsset(id,keepFocus=false) {
+  state.detailController?.abort();
+  const controller=new AbortController();state.detailController=controller;
   const version=++state.detailVersion;
   state.selected=id;renderLayout(keepFocus?id:undefined);showError('detail');showError('series');
   text('asset-name','正在读取');text('asset-id',id);text('value','—');text('observed','—');text('region','—');text('source-state','');
   text('value-note','');text('quality-badge','读取中');$('quality-badge').className='quality-badge';$('chart').replaceChildren();
   loadRecords();
   const assetPath='/api/assets/'+encodeURIComponent(id);
-  const [detail,series]=await Promise.allSettled([api(assetPath),api(assetPath+'/series')]);
-  if(version!==state.detailVersion)return;
-  if(detail.status==='fulfilled'){
+  async function loadDetail() {
     try {
-      const a=detail.value.asset;
+      const detail=await api(assetPath,controller.signal);
+      if(version!==state.detailVersion)return;
+      const a=detail.asset;
       text('asset-name',a.name);text('asset-id',a.id);text('region',a.region);text('source-state','来源状态 / '+a.source_status);text('observed',stamp(a.observed_at));text('quality-badge',labels[a.quality]);$('quality-badge').className='quality-badge '+a.quality;
       text('value',a.value===null?'—':a.value.toFixed(1));
       text('value-note',a.quality==='stale'?'该值为过期样例，不表示当前状态':a.quality==='missing'?'未提供测值；不替换为零，不生成安全结论':'演示指标，不用于工程判断');
-    } catch(err){showError('detail',err);}
-  }else{showError('detail',detail.reason);}
-  if(series.status==='fulfilled'){
-    try{renderChart(series.value);}catch(err){showError('series',err);}
-  }else{showError('series',series.reason);}
+    } catch(err){if(version===state.detailVersion)showError('detail',err);}
+  }
+  async function loadSeries() {
+    try {
+      const series=await api(assetPath+'/series',controller.signal);
+      if(version===state.detailVersion)renderChart(series);
+    } catch(err){if(version===state.detailVersion)showError('series',err);}
+  }
+  await Promise.all([loadDetail(),loadSeries()]);
 }
 
 document.querySelectorAll('[data-group]').forEach(btn=>btn.addEventListener('click',()=>{state.group=btn.dataset.group;document.querySelectorAll('[data-group]').forEach(b=>b.classList.toggle('selected',b===btn));renderLayout();}));
@@ -143,11 +161,24 @@ $('record-prev').addEventListener('click',()=>loadRecords(Math.max(0,state.recor
 $('record-next').addEventListener('click',()=>loadRecords(Math.min(100000,state.recordOffset+RECORD_PAGE_SIZE)));
 $('close-dialog').addEventListener('click',()=>$('record-dialog').close());
 async function start() {
-  try {const [summary,assets]=await Promise.all([api('/api/summary'),api('/api/assets')]);state.assets=assets.items;state.snapshot=summary.snapshot;text('total',summary.total);text('valid',summary.quality_counts.valid);text('stale',summary.quality_counts.stale);text('missing',summary.quality_counts.missing);text('snapshot',stamp(summary.snapshot));if (state.assets.length) {
-    const selected = state.assets.some(a => a.id === state.selected) ? state.selected : state.assets[0].id;
-    await selectAsset(selected);
-  } else { renderLayout(); }
-  }catch(err){showError('summary',err);}
+  showError('summary');showError('assets');
+  async function loadSummary() {
+    try {
+      const summary=await api('/api/summary');
+      state.snapshot=summary.snapshot;text('total',summary.total);text('valid',summary.quality_counts.valid);text('stale',summary.quality_counts.stale);text('missing',summary.quality_counts.missing);text('snapshot',stamp(summary.snapshot));
+    } catch(err){showError('summary',err);}
+  }
+  async function loadAssets() {
+    try {
+      const assets=await api('/api/assets');
+      state.assets=assets.items;
+      if(state.assets.length){
+        const selected=state.assets.some(a=>a.id===state.selected)?state.selected:state.assets[0].id;
+        await selectAsset(selected);
+      } else {renderLayout();}
+    } catch(err){showError('assets',err);}
+  }
+  await Promise.all([loadSummary(),loadAssets()]);
 }
 start();
 

@@ -16,6 +16,7 @@ import re
 import sqlite3
 from urllib.parse import parse_qs, unquote, urlsplit
 
+REQUEST_TIMEOUT = 30
 ROOT = Path(__file__).resolve().parent
 SNAPSHOT = '2026-10-11T10:00:00+08:00'
 SOURCE = '合成样例，非企业现场数据'
@@ -149,6 +150,10 @@ class Handler(BaseHTTPRequestHandler):
     def __init__(self, *args, database, **kwargs):
         self.database = database
         super().__init__(*args, **kwargs)
+
+    def setup(self):
+        self.request.settimeout(REQUEST_TIMEOUT)
+        super().setup()
 
     def log_message(self, *_):
         pass
