@@ -58,9 +58,16 @@ function renderChart(data) {
   if(!present.length) {chart.append(svg('text',{x:205,y:66,'text-anchor':'middle',class:'empty'},'暂无有效样例数据'));$('chart').replaceChildren(chart);return;}
   let low=present[0],high=present[0];
   for(const value of present){low=Math.min(low,value);high=Math.max(high,value);}
+  const minimum=low,maximum=high;let scale=1;
   low=Math.floor((low-.2)*10)/10;high=Math.ceil((high+.2)*10)/10;
-  const y=v=>99-(v-low)/(high-low)*78;
-  for(let j=0;j<3;j++){const value=low+(high-low)*j/2, yy=y(value);chart.append(svg('line',{x1:40,y1:yy,x2:398,y2:yy,class:'grid-line'}),svg('text',{x:32,y:yy+3,'text-anchor':'end'},value.toFixed(1)));}
+  if(!Number.isFinite(high-low)||high===low){
+    scale=Math.max(1,Math.abs(minimum),Math.abs(maximum));
+    low=minimum/scale;high=maximum/scale;
+    const margin=Math.max(.2/scale,(high-low)*.05,.01),bound=Number.MAX_VALUE/scale;
+    low=Math.max(-bound,low-margin);high=Math.min(bound,high+margin);
+  }
+  const y=v=>99-(v/scale-low)/(high-low)*78;
+  for(let j=0;j<3;j++){const normalised=low+(high-low)*j/2,value=normalised*scale, yy=99-(normalised-low)/(high-low)*78;chart.append(svg('line',{x1:40,y1:yy,x2:398,y2:yy,class:'grid-line'}),svg('text',{x:32,y:yy+3,'text-anchor':'end'},value.toFixed(1)));}
   const times = data.items.map(item => Date.parse(item.timestamp));
   const span = times.at(-1) - times[0];
   const useTime = span > 0 && times.every((time, i) => Number.isFinite(time) && (i === 0 || time >= times[i - 1]));
