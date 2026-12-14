@@ -9,17 +9,20 @@ function stamp(value) {
   const time = Date.parse(value);
   return Number.isFinite(time) ? new Date(time + 8 * 3600000).toISOString().slice(5,16).replace('T',' ')+' CST' : '暂无记录';
 }
-async function api(url) {
+async function api(url, signal) {
   const controller=new AbortController();
+  const cancel=()=>controller.abort();
+  if(signal?.aborted)cancel();
+  else signal?.addEventListener('abort',cancel,{once:true});
   const timeout=setTimeout(()=>controller.abort(),15000);
   try {
     const r=await fetch(url,{cache:'no-store',signal:controller.signal});
     if(!r.ok)throw new Error(`数据读取失败（${r.status}），请检查本地服务。`);
     return await r.json();
   } catch(err) {
-    if(controller.signal.aborted)throw new Error('数据读取超时，请重试。');
+    if(controller.signal.aborted&&!signal?.aborted)throw new Error('数据读取超时，请重试。');
     throw err;
-  } finally {clearTimeout(timeout);}
+  } finally {clearTimeout(timeout);signal?.removeEventListener('abort',cancel);}
 }
 const errors = { summary: '', assets: '', detail: '', records: '', series: '' };
 function showError(section, err) {
@@ -87,6 +90,8 @@ function showRecord(row) {
 const RECORD_PAGE_SIZE = 100;
 async function loadRecords(offset=0) {
   offset = typeof offset === 'number' ? offset : 0;
+  state.recordController?.abort();
+  const controller=new AbortController();state.recordController=controller;
   state.recordOffset = offset;
   const version=++state.recordVersion,q=recordQuery();
   $('export').href='/api/records.csv?'+q;
@@ -97,7 +102,7 @@ async function loadRecords(offset=0) {
   text('record-count','读取中');
   $('rows').replaceChildren();
   try {
-    const data=await api('/api/records?'+q);
+    const data=await api('/api/records?'+q,controller.signal);
     if(version!==state.recordVersion)return;
     text('record-count',`${data.total} 条`);
     text('record-range',data.items.length ? `${offset+1} 至 ${offset+data.items.length} / ${data.total}` : '0 条');
@@ -115,6 +120,8 @@ async function loadRecords(offset=0) {
   }
 }
 async function selectAsset(id,keepFocus=false) {
+  state.detailController?.abort();
+  const controller=new AbortController();state.detailController=controller;
   const version=++state.detailVersion;
   state.selected=id;renderLayout(keepFocus?id:undefined);showError('detail');showError('series');
   text('asset-name','正在读取');text('asset-id',id);text('value','—');text('observed','—');text('region','—');text('source-state','');
@@ -123,7 +130,7 @@ async function selectAsset(id,keepFocus=false) {
   const assetPath='/api/assets/'+encodeURIComponent(id);
   async function loadDetail() {
     try {
-      const detail=await api(assetPath);
+      const detail=await api(assetPath,controller.signal);
       if(version!==state.detailVersion)return;
       const a=detail.asset;
       text('asset-name',a.name);text('asset-id',a.id);text('region',a.region);text('source-state','来源状态 / '+a.source_status);text('observed',stamp(a.observed_at));text('quality-badge',labels[a.quality]);$('quality-badge').className='quality-badge '+a.quality;
@@ -133,7 +140,7 @@ async function selectAsset(id,keepFocus=false) {
   }
   async function loadSeries() {
     try {
-      const series=await api(assetPath+'/series');
+      const series=await api(assetPath+'/series',controller.signal);
       if(version===state.detailVersion)renderChart(series);
     } catch(err){if(version===state.detailVersion)showError('series',err);}
   }
