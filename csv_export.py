@@ -17,15 +17,19 @@ def safe_csv(value):
 @contextmanager
 def record_csv(rows, source):
     with tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode="w+b") as output:
-        text = io.TextIOWrapper(output, encoding="utf-8-sig", newline="")
-        try:
-            writer = csv.writer(text)
-            writer.writerow(['记录编号','构件编号','时间','阶段','事项','来源结果','备注','数据来源'])
-            for row in rows:
-                writer.writerow([safe_csv(row[key]) for key in
-                                 ('id','asset_id','timestamp','stage','title','result','note')] + [safe_csv(source)])
-            text.flush()
-            output.seek(0)
-            yield output
-        finally:
-            text.detach()
+        row_buffer = io.StringIO(newline="")
+        writer = csv.writer(row_buffer)
+
+        def write_row(values):
+            row_buffer.seek(0)
+            row_buffer.truncate(0)
+            writer.writerow(values)
+            output.write(row_buffer.getvalue().encode("utf-8"))
+
+        output.write(b"\xef\xbb\xbf")
+        write_row(['记录编号','构件编号','时间','阶段','事项','来源结果','备注','数据来源'])
+        for row in rows:
+            write_row([safe_csv(row[key]) for key in
+                       ('id','asset_id','timestamp','stage','title','result','note')] + [safe_csv(source)])
+        output.seek(0)
+        yield output
