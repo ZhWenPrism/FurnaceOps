@@ -14,6 +14,8 @@ import sqlite3
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from storage import connect, initialize
+import asset_queries as queries
+from asset_queries import BadRequest
 from asset_domain import SNAPSHOT, SOURCE, STAGES, asset_payload, finite_observation, iso_utc, quality
 
 REQUEST_TIMEOUT = 30
@@ -27,10 +29,6 @@ def safe_csv(value):
     if text.lstrip(' ').startswith(('\t','\r','\n')) or text.lstrip().startswith(('=','+','-','@')):
         return "'"+text
     return text
-
-
-class BadRequest(Exception):
-    pass
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -97,52 +95,26 @@ class Handler(BaseHTTPRequestHandler):
                 return
             with connect(self.database, readonly=True) as db:
                 meta = dict(db.execute('SELECT key,value FROM metadata').fetchall())
-                if parts.path in ('/api/summary','/api/assets'):
-                    assets = [asset_payload(row, meta['snapshot']) for row in
-                              db.execute('SELECT * FROM assets ORDER BY id')]
                 if parts.path == '/api/health':
                     self.send({'status':'ok','mode':'synthetic','version':'0.1.0'})
                 elif parts.path == '/api/summary':
-                    counts = {s:sum(a['quality']==s for a in assets) for s in ('valid','stale','missing','invalid')}
-                    self.send({'mode':'synthetic','source':meta['source'],'snapshot':meta['snapshot'],
-                               'total':len(assets),'quality_counts':counts,
-                               'records':db.execute('SELECT COUNT(*) FROM records').fetchone()[0]})
+                    self.send(queries.summary(db, meta))
                 elif parts.path == '/api/assets':
-                    group = q.get('group','')
-                    if group not in ('','吊盘','保护棚'):
-                        raise BadRequest('Unknown group')
-                    term = q.get('q','').casefold()
-                    found = [a for a in assets if (not group or a['group_name']==group)
-                             and (not term or term in (a['id']+' '+a['name']).casefold())]
-                    self.send({'items':found,'source':meta['source'],'snapshot':meta['snapshot']})
+                    self.send({'items':queries.inventory(db, meta, q),'source':meta['source'],'snapshot':meta['snapshot']})
                 elif (asset_route := re.fullmatch(r'/api/assets/([^/]+)(/series)?',parts.path)):
                     aid = unquote(asset_route.group(1), errors='strict')
-                    row = db.execute('SELECT * FROM assets WHERE id=?', (aid,)).fetchone()
-                    if row is None:
+                    a = queries.asset(db, aid, meta['snapshot'])
+                    if a is None:
                         self.error('Asset not found',404)
                         return
-                    a = asset_payload(row, meta['snapshot'])
                     if asset_route.group(2):
-                        rows = [dict(r) for r in db.execute('SELECT timestamp,value FROM measurements WHERE asset_id=? ORDER BY iso_utc(timestamp),timestamp',(aid,))]
-                        for row in rows:
-                            if not finite_observation(row['value']):
-                                row['value'] = None
+                        rows = queries.series(db, aid)
                         self.send({'asset_id':aid,'unit':a['unit'],'metric':a['metric'],'items':rows,'source':meta['source']})
                     else:
                         self.send({'asset':a,'source':meta['source'],'snapshot':meta['snapshot']})
                 elif parts.path in ('/api/records','/api/records.csv'):
-                    aid, stage = q.get('asset_id',''),q.get('stage','')
-                    if aid and db.execute('SELECT 1 FROM assets WHERE id=?', (aid,)).fetchone() is None:
-                        raise BadRequest('Unknown asset_id')
-                    if stage and stage not in STAGES:
-                        raise BadRequest('Unknown stage')
-                    conditions, params = [],[]
-                    for key,val in [('asset_id',aid),('stage',stage)]:
-                        if val:
-                            conditions.append(key+'=?')
-                            params.append(val)
-                    where = ' WHERE '+' AND '.join(conditions) if conditions else ''
-                    sql = 'SELECT * FROM records'+where+' ORDER BY iso_utc(timestamp) DESC,timestamp DESC,id'
+                    where, params = queries.record_selection(db, q)
+                    sql = queries.record_sql(where)
                     if parts.path.endswith('.csv'):
                         # Export the complete filtered result, independent of UI pagination.
                         rows = [dict(r) for r in db.execute(sql,params)]
@@ -153,12 +125,7 @@ class Handler(BaseHTTPRequestHandler):
                             writer.writerow([safe_csv(row[k]) for k in ('id','asset_id','timestamp','stage','title','result','note')]+[safe_csv(meta['source'])])
                         self.send('\ufeff'+out.getvalue(),content_type='text/csv',extra={'Content-Disposition':'attachment; filename="asset-records-demo.csv"'})
                     else:
-                        limit,offset = int(q.get('limit',100)),int(q.get('offset',0))
-                        if not 1<=limit<=200 or not 0<=offset<=100000:
-                            raise BadRequest('Invalid pagination')
-                        total = db.execute('SELECT COUNT(*) FROM records'+where,params).fetchone()[0]
-                        rows = [dict(r) for r in db.execute(sql+' LIMIT ? OFFSET ?',params+[limit,offset])]
-                        self.send({'items':rows,'total':total,'limit':limit,'offset':offset,'source':meta['source']})
+                        self.send({**queries.record_page(db, q, where, params), 'source':meta['source']})
                 else:
                     self.error('Not found',404)
         except (BadRequest,ValueError) as exc:
