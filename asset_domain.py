@@ -8,9 +8,15 @@ SNAPSHOT = '2026-10-11T10:00:00+08:00'
 SOURCE = '合成样例，非企业现场数据'
 STAGES = ('组装', '就位', '使用', '检查', '拆除')
 
+def _parse_timestamp(value):
+    if isinstance(value, str) and value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    return datetime.fromisoformat(value)
+
+
 def iso_utc(value):
     try:
-        parsed = datetime.fromisoformat(value[:-1] + '+00:00' if value.endswith('Z') else value)
+        parsed = _parse_timestamp(value)
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return parsed.astimezone(timezone.utc).isoformat(timespec='microseconds')
@@ -27,9 +33,9 @@ def quality(asset, as_of):
         return 'missing'
     if not finite_observation(asset['value']):
         return 'invalid'
-    now = datetime.fromisoformat(as_of)
+    now = _parse_timestamp(as_of)
     try:
-        age = (now-datetime.fromisoformat(asset['observed_at'])).total_seconds()
+        age = (now-_parse_timestamp(asset['observed_at'])).total_seconds()
     except (TypeError, ValueError):
         return 'invalid'
     if age < 0:
