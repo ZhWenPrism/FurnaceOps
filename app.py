@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 import argparse
-import csv
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from numbers import Integral
-import io
 import json
 from pathlib import Path
 import re
@@ -14,6 +12,7 @@ import sqlite3
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from storage import connect, initialize
+from csv_export import record_csv, safe_csv
 import asset_queries as queries
 from asset_queries import BadRequest
 from asset_domain import SNAPSHOT, SOURCE, STAGES, asset_payload, finite_observation, iso_utc, quality
@@ -22,13 +21,6 @@ REQUEST_TIMEOUT = 30
 ROOT = Path(__file__).resolve().parent
 STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
           '/styles.css': ('styles.css', 'text/css')}
-
-
-def safe_csv(value):
-    text = str(value) if value is not None else ''
-    if text.lstrip(' ').startswith(('\t','\r','\n')) or text.lstrip().startswith(('=','+','-','@')):
-        return "'"+text
-    return text
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -50,18 +42,33 @@ class Handler(BaseHTTPRequestHandler):
             data = json.dumps(data, ensure_ascii=False, allow_nan=False).encode('utf-8')
         elif isinstance(data,str):
             data = data.encode('utf-8')
+        self._send_headers(len(data), status, content_type, extra)
+        try:
+            if self.command != 'HEAD':
+                self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _send_headers(self, length, status=200, content_type="application/json", extra=None):
         self.send_response(status)
         self.send_header('Content-Type', content_type+'; charset=utf-8')
-        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Content-Length', str(length))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
         for k,v in (extra or {}).items():
             self.send_header(k,v)
         self.end_headers()
+
+    def send_file(self, handle, content_type, extra=None):
+        length = handle.seek(0, 2)
+        handle.seek(0)
+        self._send_headers(length, content_type=content_type, extra=extra)
+        if self.command == "HEAD":
+            return
         try:
-            if self.command != 'HEAD':
-                self.wfile.write(data)
+            while chunk := handle.read(65536):
+                self.wfile.write(chunk)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -116,14 +123,8 @@ class Handler(BaseHTTPRequestHandler):
                     where, params = queries.record_selection(db, q)
                     sql = queries.record_sql(where)
                     if parts.path.endswith('.csv'):
-                        # Export the complete filtered result, independent of UI pagination.
-                        rows = [dict(r) for r in db.execute(sql,params)]
-                        out = io.StringIO(newline='')
-                        writer = csv.writer(out)
-                        writer.writerow(['记录编号','构件编号','时间','阶段','事项','来源结果','备注','数据来源'])
-                        for row in rows:
-                            writer.writerow([safe_csv(row[k]) for k in ('id','asset_id','timestamp','stage','title','result','note')]+[safe_csv(meta['source'])])
-                        self.send('\ufeff'+out.getvalue(),content_type='text/csv',extra={'Content-Disposition':'attachment; filename="asset-records-demo.csv"'})
+                        with record_csv(db.execute(sql, params), meta['source']) as export:
+                            self.send_file(export, content_type='text/csv', extra={'Content-Disposition':'attachment; filename="asset-records-demo.csv"'})
                     else:
                         self.send({**queries.record_page(db, q, where, params), 'source':meta['source']})
                 else:
