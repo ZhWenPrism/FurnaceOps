@@ -55,7 +55,11 @@ All write methods are disabled.
 
 ```text
 FurnaceOps/
-├── app.py              # local HTTP API, SQLite schema, and synthetic fixtures
+├── app.py              # local HTTP API
+├── asset_domain.py     # observation and timestamp quality rules
+├── asset_queries.py    # inventory, summary, and record read models
+├── storage.py          # SQLite schema, connections, and synthetic fixtures
+├── csv_export.py       # CSV serialization and temporary export storage
 ├── static/             # browser interface
 ├── tests/              # API, data-quality, export, and security tests
 ├── backend/            # reserved application-service structure

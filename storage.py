@@ -42,6 +42,9 @@ def initialize(path):
                 timestamp TEXT NOT NULL, stage TEXT NOT NULL, title TEXT NOT NULL,
                 result TEXT NOT NULL, note TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS record_lookup ON records(asset_id,stage,timestamp);
+            CREATE INDEX IF NOT EXISTS measurement_chronology ON measurements(asset_id,iso_utc(timestamp),timestamp);
+            CREATE INDEX IF NOT EXISTS record_chronology ON records(iso_utc(timestamp) DESC,timestamp DESC,id);
+            CREATE INDEX IF NOT EXISTS asset_record_chronology ON records(asset_id,iso_utc(timestamp) DESC,timestamp DESC,id);
         ''')
         db.execute('BEGIN IMMEDIATE')
         if db.execute('SELECT 1 FROM metadata WHERE key=?', ('seed_version',)).fetchone():
