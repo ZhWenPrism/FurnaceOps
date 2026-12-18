@@ -48,8 +48,8 @@ class APITest(unittest.TestCase):
         statements = []
 
         @contextmanager
-        def traced(path):
-            with connect(path) as db:
+        def traced(path, **kwargs):
+            with connect(path, **kwargs) as db:
                 db.set_trace_callback(statements.append)
                 yield db
 
