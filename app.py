@@ -50,6 +50,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def _send_headers(self, length, status=200, content_type="application/json", extra=None):
+        self._response_started = True
         self.send_response(status)
         self.send_header('Content-Type', content_type+'; charset=utf-8')
         self.send_header('Content-Length', str(length))
@@ -73,6 +74,9 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def error(self, message, status=400):
+        if getattr(self, "_response_started", False):
+            self.close_connection = True
+            return
         self.send({'error':message}, status)
 
     def do_POST(self):
@@ -87,6 +91,7 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
+        self._response_started = False
         try:
             parts = urlsplit(self.path)
             if len(parts.query)>2048:
