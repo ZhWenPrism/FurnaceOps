@@ -100,6 +100,7 @@ async function loadRecords(offset=0) {
   state.recordController?.abort();
   const controller=new AbortController();state.recordController=controller;
   state.recordOffset = offset;
+  $('record-retry').hidden=true;
   const version=++state.recordVersion,q=recordQuery();
   $('export').href='/api/records.csv?'+q;
   q.set('limit', RECORD_PAGE_SIZE);q.set('offset', offset);
@@ -122,6 +123,7 @@ async function loadRecords(offset=0) {
     if(version===state.recordVersion){
       text('record-count','读取失败');text('record-range','读取失败');
       $('record-prev').disabled=offset===0;
+      $('record-retry').hidden=false;
       showError('records',err);
     }
   }
@@ -157,6 +159,7 @@ async function selectAsset(id,keepFocus=false) {
 document.querySelectorAll('[data-group]').forEach(btn=>btn.addEventListener('click',()=>{state.group=btn.dataset.group;document.querySelectorAll('[data-group]').forEach(b=>b.classList.toggle('selected',b===btn));renderLayout();}));
 $('search').addEventListener('input',e=>{state.query=e.target.value;renderLayout();});
 ['scope','stage'].forEach(id=>$(id).addEventListener('change',loadRecords));
+$('record-retry').addEventListener('click',()=>loadRecords(state.recordOffset));
 $('record-prev').addEventListener('click',()=>loadRecords(Math.max(0,state.recordOffset-RECORD_PAGE_SIZE)));
 $('record-next').addEventListener('click',()=>loadRecords(Math.min(100000,state.recordOffset+RECORD_PAGE_SIZE)));
 $('close-dialog').addEventListener('click',()=>$('record-dialog').close());
