@@ -65,6 +65,10 @@ def record_page(db, query, where, parameters):
     limit, offset = int(query.get("limit", 100)), int(query.get("offset", 0))
     if not 1 <= limit <= 200 or not 0 <= offset <= 100000:
         raise BadRequest("Invalid pagination")
-    total = db.execute("SELECT COUNT(*) FROM records" + where, parameters).fetchone()[0]
-    rows = [dict(row) for row in db.execute(record_sql(where) + " LIMIT ? OFFSET ?", parameters + [limit, offset])]
-    return dict(items=rows, total=total, limit=limit, offset=offset)
+    db.execute("SAVEPOINT record_page_snapshot")
+    try:
+        total = db.execute("SELECT COUNT(*) FROM records" + where, parameters).fetchone()[0]
+        rows = [dict(row) for row in db.execute(record_sql(where) + " LIMIT ? OFFSET ?", parameters + [limit, offset])]
+        return dict(items=rows, total=total, limit=limit, offset=offset)
+    finally:
+        db.execute("RELEASE record_page_snapshot")
