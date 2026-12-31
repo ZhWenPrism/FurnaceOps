@@ -106,6 +106,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send((ROOT/'static'/name).read_bytes(),content_type=mime)
                 return
             with connect(self.database, readonly=True) as db:
+                db.execute("BEGIN")
                 meta = dict(db.execute('SELECT key,value FROM metadata').fetchall())
                 if parts.path == '/api/health':
                     self.send({'status':'ok','mode':'synthetic','version':'0.1.0'})
