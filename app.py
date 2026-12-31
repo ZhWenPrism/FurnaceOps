@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from numbers import Integral
@@ -12,6 +13,7 @@ import sqlite3
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from storage import connect, initialize
+from api_routes import api_response
 from csv_export import record_csv, safe_csv
 import asset_queries as queries
 from asset_queries import BadRequest
@@ -105,36 +107,14 @@ class Handler(BaseHTTPRequestHandler):
                 name, mime = STATIC[parts.path]
                 self.send((ROOT/'static'/name).read_bytes(),content_type=mime)
                 return
-            with connect(self.database, readonly=True) as db:
-                db.execute("BEGIN")
-                meta = dict(db.execute('SELECT key,value FROM metadata').fetchall())
-                if parts.path == '/api/health':
-                    self.send({'status':'ok','mode':'synthetic','version':'0.1.0'})
-                elif parts.path == '/api/summary':
-                    self.send(queries.summary(db, meta))
-                elif parts.path == '/api/assets':
-                    self.send({'items':queries.inventory(db, meta, q),'source':meta['source'],'snapshot':meta['snapshot']})
-                elif (asset_route := re.fullmatch(r'/api/assets/([^/]+)(/series)?',parts.path)):
-                    aid = unquote(asset_route.group(1), errors='strict')
-                    a = queries.asset(db, aid, meta['snapshot'])
-                    if a is None:
-                        self.error('Asset not found',404)
-                        return
-                    if asset_route.group(2):
-                        rows = queries.series(db, aid)
-                        self.send({'asset_id':aid,'unit':a['unit'],'metric':a['metric'],'items':rows,'source':meta['source']})
-                    else:
-                        self.send({'asset':a,'source':meta['source'],'snapshot':meta['snapshot']})
-                elif parts.path in ('/api/records','/api/records.csv'):
-                    where, params = queries.record_selection(db, q)
-                    sql = queries.record_sql(where)
-                    if parts.path.endswith('.csv'):
-                        with record_csv(db.execute(sql, params), meta['source']) as export:
-                            self.send_file(export, content_type='text/csv', extra={'Content-Disposition':'attachment; filename="asset-records-demo.csv"'})
-                    else:
-                        self.send({**queries.record_page(db, q, where, params), 'source':meta['source']})
+            with ExitStack() as resources:
+                with connect(self.database, readonly=True) as db:
+                    db.execute("BEGIN")
+                    response = api_response(db, parts.path, q, resources, record_csv)
+                if response.streamed:
+                    self.send_file(response.data, response.content_type, response.extra)
                 else:
-                    self.error('Not found',404)
+                    self.send(response.data, response.status, response.content_type, response.extra)
         except (BadRequest,ValueError) as exc:
             self.error(str(exc))
         except Exception:
